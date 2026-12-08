@@ -1,0 +1,145 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html {
+    font-size: calc(16px * var(--font-scale, 1));
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    min-height: 100vh;
+    min-height: 100dvh;
+    margin: 0;
+    padding: 0;
+  }
+
+  html,
+  body {
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background-color: #20201E;
+    color: #F0F0EC;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+
+  @media (min-width: 1024px) {
+    html,
+    body,
+    #root {
+      height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
+    }
+  }
+}
+
+.specular-surface {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.topology-dot-grid {
+  background-image: radial-gradient(#2D2D2A 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+@keyframes blink-cursor {
+  0%,
+  49.9% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.terminal-cursor {
+  display: inline-block;
+  width: 7px;
+  height: 13px;
+  background-color: #8E8E89;
+  vertical-align: -2px;
+  margin-left: 2px;
+  animation: blink-cursor 800ms steps(1, end) infinite;
+}
+
+@keyframes node-ripple {
+  0% {
+    r: 11px;
+    opacity: 0.72;
+  }
+  100% {
+    r: 19px;
+    opacity: 0;
+  }
+}
+
+.animate-node-ripple {
+  animation: node-ripple 1.2s ease-out infinite;
+}
+
+@keyframes link-shockwave {
+  0% {
+    r: 2px;
+    opacity: 0.9;
+    stroke-width: 2;
+  }
+  100% {
+    r: 12px;
+    opacity: 0;
+    stroke-width: 0.5;
+  }
+}
+
+.animate-link-shockwave {
+  animation: link-shockwave 280ms ease-out forwards;
+}
+
+@keyframes packet-spark {
+  0% {
+    transform: translate(0px, 0px) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(var(--spark-dx, 0px), var(--spark-dy, 0px)) scale(0.2);
+    opacity: 0;
+  }
+}
+
+.animate-packet-spark {
+  animation: packet-spark 300ms ease-out forwards;
+}
+
+@keyframes flap-pulse {
+  0%,
+  100% {
+    stroke-opacity: 0.3;
+  }
+  50% {
+    stroke-opacity: 0.95;
+  }
+}
+
+.animate-flap-pulse {
+  animation: flap-pulse 750ms ease-in-out infinite;
+}
+
+@keyframes flow-dash {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+
+.animate-flow-dash {
+  animation: flow-dash 700ms linear infinite;
+}
