@@ -16,6 +16,7 @@ export interface ExplanationContext {
   dijkstraDrops: number;
   nodeBuckets: Record<NodeId, QueueBucket>;
   lastEvent: string;
+  dropPenaltyWeight?: number;
 }
 
 /**
@@ -86,9 +87,10 @@ export function buildExplanation(ctx: ExplanationContext): string {
 
   if (ctx.dijkstraSpfState === 'reconverging') {
     const secs = (ctx.dijkstraSpfRemainingMs / 1000).toFixed(1);
+    const dropWeightLabel = Number(ctx.dropPenaltyWeight ?? 50);
     return (
       `link ${failedLabels} severed. ` +
-      `q-learning router ${fromNode} saw -50 drop penalty in local q-values and rerouted within 1 hop to ${qRouteStr} (${ctx.qDrops} drops); ` +
+      `q-learning router ${fromNode} saw -${dropWeightLabel} drop penalty in local q-values and rerouted within 1 hop to ${qRouteStr} (${ctx.qDrops} drops); ` +
       `dijkstra is locked in a ${secs}s SPF reconvergence window along stale ${dRouteStr} (${ctx.dijkstraDrops} lost). ` +
       'compare rolling latency std-dev as dijkstra reconverges, or click a router node to inspect local q-values.'
     );

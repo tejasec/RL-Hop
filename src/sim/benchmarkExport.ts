@@ -1,4 +1,12 @@
+import { RewardWeights } from './qAgent';
 import { QueueBucket, SpfState } from './topology';
+
+export interface ExportProvenance {
+  seed?: number;
+  episodes?: number;
+  weights?: RewardWeights;
+  truncated?: boolean;
+}
 
 export interface TelemetryRow {
   tick: number;
@@ -37,14 +45,21 @@ const HEADERS = [
   'max_queue_bucket',
 ];
 
-function escapeCsv(value: string | number): string {
-  const str = String(value);
-  return str.includes(',') || str.includes('"') || str.includes('\n')
-    ? `"${str.replace(/"/g, '""')}"`
-    : str;
+function neutralizeCsvFormula(str: string): string {
+  return /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
 }
 
-export function buildBenchmarkCsv(rows: TelemetryRow[]): string {
+function escapeCsv(value: string | number): string {
+  const raw = typeof value === 'string' ? neutralizeCsvFormula(value) : String(value);
+  return raw.includes(',') || raw.includes('"') || raw.includes('\n')
+    ? `"${raw.replace(/"/g, '""')}"`
+    : raw;
+}
+
+export function buildBenchmarkCsv(
+  rows: TelemetryRow[],
+  provenance?: ExportProvenance
+): string {
   if (rows.length === 0) return HEADERS.join(',');
 
   const avg = (nums: number[]) =>
@@ -61,6 +76,20 @@ export function buildBenchmarkCsv(rows: TelemetryRow[]): string {
     `# q_latency_std_ms,${last.qLatencyStdMs.toFixed(2)},dijkstra_latency_std_ms,${last.dijkstraLatencyStdMs.toFixed(2)}`,
     `# q_total_drops,${last.qDropsTotal},dijkstra_total_drops,${last.dijkstraDropsTotal}`,
   ];
+
+  if (provenance) {
+    if (provenance.seed !== undefined) meta.push(`# seed,${provenance.seed}`);
+    if (provenance.episodes !== undefined) meta.push(`# episodes,${provenance.episodes}`);
+    if (provenance.weights) {
+      const w = provenance.weights;
+      meta.push(
+        `# w_deliver,${w.deliver},w_latency,${w.latency},w_drop,${w.drop},w_queue,${w.queue}`
+      );
+    }
+    if (provenance.truncated !== undefined) {
+      meta.push(`# truncated,${provenance.truncated}`);
+    }
+  }
 
   const dataLines = rows.map((r) =>
     [
@@ -88,8 +117,11 @@ export function buildBenchmarkCsv(rows: TelemetryRow[]): string {
   return [...meta, HEADERS.join(','), ...dataLines].join('\n');
 }
 
-export function downloadBenchmarkCsv(rows: TelemetryRow[]): void {
-  const csv = buildBenchmarkCsv(rows);
+export function downloadBenchmarkCsv(
+  rows: TelemetryRow[],
+  provenance?: ExportProvenance
+): void {
+  const csv = buildBenchmarkCsv(rows, provenance);
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
