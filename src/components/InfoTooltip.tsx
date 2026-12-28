@@ -56,7 +56,6 @@ export function InfoTooltip({ text, children, className = 'inline-flex' }: InfoT
   useEffect(() => {
     if (!enabled) {
       clearTimer();
-      setVisible(false);
     }
     return () => clearTimer();
   }, [enabled]);

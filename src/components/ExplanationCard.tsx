@@ -29,7 +29,7 @@ interface TokenSegment {
 const MAX_PREVIOUS_ENTRIES = 8;
 
 const TOKEN_PATTERN =
-  /([SABCDEFGT](?:\s*→\s*[SABCDEFGT])+|[SABCDEFGT]→[SABCDEFGT]|[SABCDEFGT]–[SABCDEFGT]|-\d+\s*ms|\b0\s+(?:packet\s+)?drops\b|\b[1-9]\d*\s+drops\b|\b\d+\s+lost\b|-50\s+drop\s+penalty|\b[23]x\b|\b[SABCDEFGT]\b)/g;
+  /([SABCDEFGT](?:\s*→\s*[SABCDEFGT])+|[SABCDEFGT]→[SABCDEFGT]|[SABCDEFGT]–[SABCDEFGT]|-\d+\s*ms|\b0\s+(?:packet\s+)?drops\b|\b[1-9]\d*\s+drops\b|\b\d+\s+lost\b|-\d+(?:\.\d+)?\s+drop\s+penalty|\b[23]x\b|\b[SABCDEFGT]\b)/g;
 
 function formatElapsedTimestamp(elapsedMs: number): string {
   const totalSec = elapsedMs / 1000;
@@ -75,7 +75,11 @@ function classifySegment(token: string): {
     };
   }
 
-  if (/^\d+\s+lost$/.test(token) || /^[1-9]\d*\s+drops$/.test(token) || token === '-50 drop penalty') {
+  if (
+    /^\d+\s+lost$/.test(token) ||
+    /^[1-9]\d*\s+drops$/.test(token) ||
+    /^-\d+(?:\.\d+)?\s+drop\s+penalty$/.test(token)
+  ) {
     return { colorClass: 'text-[#EB5757] font-medium' };
   }
   if (/^[23]x$/.test(token)) {
@@ -199,7 +203,9 @@ export function ExplanationCard({
   const [displayedCount, setDisplayedCount] = useState<number>(latestEntry.text.length);
   const [streamDone, setStreamDone] = useState<boolean>(true);
   const latestTextRef = useRef(latestEntry.text);
-  latestTextRef.current = latestEntry.text;
+  useEffect(() => {
+    latestTextRef.current = latestEntry.text;
+  }, [latestEntry.text]);
 
   useEffect(() => {
     if (isInitialMount.current) {

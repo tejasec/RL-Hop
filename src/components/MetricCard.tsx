@@ -6,6 +6,7 @@ import { InfoTooltip } from './InfoTooltip';
 interface MetricCardProps {
   title: string;
   roleVariant: 'q' | 'dijkstra';
+  badgeLabel?: string;
   secondaryLabel: string;
   latencyMs: number;
   latencyStdMs: number;
@@ -24,6 +25,7 @@ const MIN_SPARK_MS = 30;
 export function MetricCard({
   title,
   roleVariant,
+  badgeLabel,
   secondaryLabel,
   latencyMs,
   latencyStdMs,
@@ -105,21 +107,21 @@ export function MetricCard({
             {title}
           </h2>
           {roleVariant === 'q' ? (
-            <InfoTooltip text="Decentralized RL agent using local queue and neighbor RTT observations to reroute in 1 hop.">
+            <InfoTooltip text="Primary algorithm slot running on its own isolated FIFO network.">
               <span className="font-mono text-[0.625rem] font-semibold tracking-wider px-1.5 py-0.5 rounded-[4px] border bg-[#4A9EFF]/12 border-[#4A9EFF]/40 text-[#4A9EFF] whitespace-nowrap cursor-help">
-                ADAPTIVE RL
+                {badgeLabel ?? 'ADAPTIVE RL'}
               </span>
             </InfoTooltip>
           ) : isReconverging ? (
-            <InfoTooltip text="Dijkstra is waiting out its 4.0s OSPF/SPF timer before computing a new path.">
+            <InfoTooltip text="Algorithm is waiting out its reconvergence timer before switching paths.">
               <span className="font-mono text-[0.625rem] font-semibold tracking-wider px-1.5 py-0.5 rounded-[4px] border bg-[#EB5757]/25 border-[#EB5757]/65 text-[#EB5757] animate-pulse whitespace-nowrap cursor-help">
                 SPF RECONVERGING ({(spfRemainingMs / 1000).toFixed(1)}s)
               </span>
             </InfoTooltip>
           ) : (
-            <InfoTooltip text="Static shortest-path OSPF baseline using fixed link weights without congestion awareness.">
+            <InfoTooltip text="Comparison algorithm slot running on its own isolated FIFO network.">
               <span className="font-mono text-[0.625rem] font-semibold tracking-wider px-1.5 py-0.5 rounded-[4px] border bg-[#EB5757]/12 border-[#EB5757]/40 text-[#EB5757] whitespace-nowrap cursor-help">
-                STATIC BASELINE
+                {badgeLabel ?? 'STATIC BASELINE'}
               </span>
             </InfoTooltip>
           )}

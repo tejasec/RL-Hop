@@ -1,3 +1,4 @@
+import { ALGORITHM_IDS, ALGORITHM_META, RoutingAlgorithmId } from '../sim/algorithms';
 import { MAX_LATENCY_SCALE_MS } from '../sim/simulator';
 import { NodeId, SpfState } from '../sim/topology';
 import { InfoTooltip } from './InfoTooltip';
@@ -15,6 +16,10 @@ interface VsDeltaBarProps {
   spfState: SpfState;
   qHistory: number[];
   dHistory: number[];
+  slotAId?: RoutingAlgorithmId;
+  slotBId?: RoutingAlgorithmId;
+  oracleLatencyMs?: number;
+  onChangeSlots?: (slotA: RoutingAlgorithmId, slotB: RoutingAlgorithmId) => void;
 }
 
 const CHART_W = 240;
@@ -54,7 +59,13 @@ export function VsDeltaBar({
   spfState,
   qHistory,
   dHistory,
+  slotAId = 'q_frozen',
+  slotBId = 'dijkstra_ospf',
+  oracleLatencyMs,
+  onChangeSlots,
 }: VsDeltaBarProps) {
+  const labelA = ALGORITHM_META[slotAId].shortLabel;
+  const labelB = ALGORITHM_META[slotBId].shortLabel;
   const isHealthyTied =
     reachable &&
     allLinksUp &&
@@ -71,10 +82,10 @@ export function VsDeltaBar({
     statusLabel = 'Partitioned';
     statusClass = 'bg-[#EB5757]/15 border-[#EB5757]/50 text-[#EB5757]';
   } else if (spfState === 'reconverging') {
-    statusLabel = 'Dijkstra Reconverging';
+    statusLabel = `${labelB} Reconverging`;
     statusClass = 'bg-[#EB5757]/15 border-[#EB5757]/50 text-[#EB5757]';
   } else if (!isHealthyTied && (delta < 0 || dropsPrevented > 0)) {
-    statusLabel = 'Q-Learning Leading';
+    statusLabel = `${labelA} Leading`;
     statusClass = 'bg-[#4A9EFF]/15 border-[#4A9EFF]/50 text-[#4A9EFF]';
   } else if (!isHealthyTied) {
     statusLabel = 'Diverged';
@@ -109,13 +120,48 @@ export function VsDeltaBar({
       aria-label="Head-to-head comparison bar"
       className="shrink-0 flex flex-wrap md:flex-nowrap items-center justify-between gap-3 bg-[#181817] border border-[#2E2E2C] rounded-[10px] px-4 py-2 specular-surface"
     >
-      {/* Left: Title + Status Pill */}
-      <div className="flex items-center gap-2.5 min-w-0">
-        <InfoTooltip text="Live head-to-head performance summary comparing Q-learning against static Dijkstra.">
-          <span className="text-[0.78125rem] font-semibold text-[#F0F0EC] whitespace-nowrap cursor-help">
-            Q-Learning vs Dijkstra
+      {/* Left: Algorithm Slot Selectors + Status Pill */}
+      <div className="flex flex-wrap items-center gap-2 min-w-0">
+        {onChangeSlots ? (
+          <div className="flex items-center gap-1.5 font-mono text-[0.6875rem]">
+            <select
+              aria-label="Algorithm slot A"
+              value={slotAId}
+              onChange={(e) => onChangeSlots(e.target.value as RoutingAlgorithmId, slotBId)}
+              className="rounded-[5px] bg-[#20201E] border border-[#4A9EFF]/40 text-[#4A9EFF] px-1.5 py-1 cursor-pointer"
+            >
+              {ALGORITHM_IDS.map((id) => (
+                <option key={id} value={id}>
+                  {ALGORITHM_META[id].shortLabel}
+                </option>
+              ))}
+            </select>
+            <span className="text-[#8E8E89]">vs</span>
+            <select
+              aria-label="Algorithm slot B"
+              value={slotBId}
+              onChange={(e) => onChangeSlots(slotAId, e.target.value as RoutingAlgorithmId)}
+              className="rounded-[5px] bg-[#20201E] border border-[#EB5757]/40 text-[#EB5757] px-1.5 py-1 cursor-pointer"
+            >
+              {ALGORITHM_IDS.map((id) => (
+                <option key={id} value={id}>
+                  {ALGORITHM_META[id].shortLabel}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          <InfoTooltip text="Live head-to-head performance summary comparing both active algorithms.">
+            <span className="text-[0.78125rem] font-semibold text-[#F0F0EC] whitespace-nowrap cursor-help">
+              {labelA} vs {labelB}
+            </span>
+          </InfoTooltip>
+        )}
+        {oracleLatencyMs !== undefined && oracleLatencyMs > 0 && (
+          <span className="font-mono text-[0.625rem] text-[#8E8E89] whitespace-nowrap tabular-nums">
+            oracle {oracleLatencyMs}ms
           </span>
-        </InfoTooltip>
+        )}
         <InfoTooltip text="Current comparison verdict based on reachability, SPF state, latency, and drops.">
           <span
             className={`font-mono text-[0.6875rem] font-medium px-2 py-0.5 rounded-[4px] border whitespace-nowrap cursor-help ${statusClass}`}
