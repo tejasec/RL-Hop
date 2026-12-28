@@ -143,3 +143,29 @@
 .animate-flow-dash {
   animation: flow-dash 700ms linear infinite;
 }
+
+:focus-visible {
+  outline: 2px solid #4A9EFF;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .terminal-cursor,
+  .animate-node-ripple,
+  .animate-link-shockwave,
+  .animate-packet-spark,
+  .animate-flap-pulse,
+  .animate-flow-dash,
+  .animate-pulse {
+    animation: none !important;
+  }
+}
