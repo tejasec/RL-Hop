@@ -13,21 +13,41 @@ import {
   TopologyCard,
 } from './components/TopologyCard';
 import { VsDeltaBar } from './components/VsDeltaBar';
+import { ALGORITHM_META, RoutingAlgorithmId } from './sim/algorithms';
 import { downloadBenchmarkCsv } from './sim/benchmarkExport';
-import { RewardWeights } from './sim/qAgent';
+import { DqnWeights } from './sim/dqnAgent';
+import { decodeScenarioHash, encodeScenarioHash } from './sim/permalink';
+import {
+  AgentAblations,
+  AgentHyperparams,
+  DEFAULT_ABLATIONS,
+  DEFAULT_HYPERPARAMS,
+  DEFAULT_REWARD_WEIGHTS,
+  PolicyDiffSummary,
+  RewardWeights,
+} from './sim/qAgent';
 import {
   SimulationController,
   SimulationSnapshot,
   TICK_MS,
+  computeDijkstraPath,
   createSimulation,
   resetSimulation,
-  retrainSimulationQTable,
+  setAlgorithmSlots,
+  setBrownoutLossRate,
   setCongestionMultiplier,
+  setCustomTopology,
+  setDqnWeights,
+  setTimingConfig,
+  setTopologyPreset,
   stepSimulation,
+  swapTrainedTables,
   toggleFlapLink,
   toggleLinkFailure,
 } from './sim/simulator';
 import { formatEdgeLabel, formatPath } from './sim/topology';
+import { TopologyGraph, TopologyPresetId } from './sim/topologyPresets';
+import { trainInWorker } from './sim/workerClient';
 
 const MAX_HISTORY_TICKS = 25;
 const MAX_FEED_ENTRIES = 9;
@@ -98,8 +118,10 @@ function buildFlapTag(snap: SimulationSnapshot, cycleCount: number): string {
   return `FLAPPING ${linkLabel} · cycle #${cycleCount} · currently ${isDown ? 'down' : 'up'}`;
 }
 
+const HEALTHY_PRIMARY_KEY = computeDijkstraPath('S', 'T', new Set()).path.join(',');
+
 function getTransitionKey(snap: SimulationSnapshot, resetEpoch: number): string {
-  const onPrimary = snap.qAgent.route.join(',') === 'S,B,D,T' ? 'primary' : 'detour';
+  const onPrimary = snap.qAgent.route.join(',') === HEALTHY_PRIMARY_KEY ? 'primary' : 'detour';
   return [
     resetEpoch,
     snap.reachable ? '1' : '0',
@@ -116,34 +138,62 @@ function avgWindow(nums: number[]): number {
   return Math.round(nums.reduce((a, b) => a + b, 0) / nums.length);
 }
 
-export function App() {
-  const simRef = useRef<SimulationController | null>(null);
-  if (!simRef.current) {
-    simRef.current = createSimulation();
+function createInitialSimulation(): SimulationController {
+  const hashCfg =
+    typeof window !== 'undefined' ? decodeScenarioHash(window.location.hash) : null;
+  const sim = createSimulation(
+    hashCfg?.weights ?? DEFAULT_REWARD_WEIGHTS,
+    hashCfg?.hyperparams?.episodes ?? DEFAULT_HYPERPARAMS.episodes,
+    hashCfg?.hyperparams?.seed ?? DEFAULT_HYPERPARAMS.seed
+  );
+  if (hashCfg?.spfMs !== undefined || hashCfg?.flapIntervalTicks !== undefined) {
+    setTimingConfig(sim, {
+      spfMs: hashCfg.spfMs,
+      flapIntervalTicks: hashCfg.flapIntervalTicks,
+    });
   }
+  if (hashCfg?.slotA || hashCfg?.slotB) {
+    setAlgorithmSlots(
+      sim,
+      hashCfg.slotA ?? 'q_frozen',
+      hashCfg.slotB ?? 'dijkstra_ospf'
+    );
+  }
+  if (hashCfg?.congestionMultiplier === 3) {
+    setCongestionMultiplier(sim, 3);
+  }
+  if (hashCfg?.failedLinks && hashCfg.failedLinks.length > 0) {
+    for (const link of hashCfg.failedLinks) {
+      toggleLinkFailure(sim, link);
+    }
+  }
+  return sim;
+}
+
+export function App() {
+  const [sim] = useState<SimulationController>(() => createInitialSimulation());
 
   const [styleConfig, setStyleConfig] = useState<StyleConfig>(loadInitialStyleConfig);
   const [fontScale, setFontScale] = useState<number>(loadInitialFontScale);
-  const [snapshot, setSnapshot] = useState<SimulationSnapshot>(() => simRef.current!.state);
-  const [qHistory, setQHistory] = useState<number[]>(() => [
-    simRef.current!.state.qAgent.latencyMs,
-  ]);
-  const [dHistory, setDHistory] = useState<number[]>(() => [
-    simRef.current!.state.dijkstra.latencyMs,
-  ]);
+  const [snapshot, setSnapshot] = useState<SimulationSnapshot>(() => sim.state);
+  const [qHistory, setQHistory] = useState<number[]>(() => [sim.state.qAgent.latencyMs]);
+  const [dHistory, setDHistory] = useState<number[]>(() => [sim.state.dijkstra.latencyMs]);
 
   const [smoothedMetrics, setSmoothedMetrics] = useState<SmoothedDisplayMetrics>(() => ({
-    qLatencyMs: simRef.current!.state.qAgent.latencyMs,
-    dLatencyMs: simRef.current!.state.dijkstra.latencyMs,
-    qStdMs: simRef.current!.state.qAgent.latencyStdMs,
-    dStdMs: simRef.current!.state.dijkstra.latencyStdMs,
-    qDrops: simRef.current!.state.qAgent.dropsTotal,
-    dDrops: simRef.current!.state.dijkstra.dropsTotal,
+    qLatencyMs: sim.state.qAgent.latencyMs,
+    dLatencyMs: sim.state.dijkstra.latencyMs,
+    qStdMs: sim.state.qAgent.latencyStdMs,
+    dStdMs: sim.state.dijkstra.latencyStdMs,
+    qDrops: sim.state.qAgent.dropsTotal,
+    dDrops: sim.state.dijkstra.dropsTotal,
   }));
 
   const [resetEpoch, setResetEpoch] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [lastTrainResult, setLastTrainResult] = useState<TrainResult | null>(null);
+  const [policyDiff, setPolicyDiff] = useState<PolicyDiffSummary | null>(null);
+  const [isTraining, setIsTraining] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
 
   const [isPlaying, setIsPlaying] = useState(true);
   const [speed, setSpeed] = useState<PlaybackSpeed>(() =>
@@ -155,20 +205,18 @@ export function App() {
 
   const feedIdRef = useRef(1);
   const flapFlipCountRef = useRef(0);
-  const lastDisplayFlushTsRef = useRef<number>(performance.now());
-  const qRollingRef = useRef<number[]>([simRef.current!.state.qAgent.latencyMs]);
-  const dRollingRef = useRef<number[]>([simRef.current!.state.dijkstra.latencyMs]);
+  const lastDisplayFlushTsRef = useRef<number>(0);
+  const qRollingRef = useRef<number[]>([sim.state.qAgent.latencyMs]);
+  const dRollingRef = useRef<number[]>([sim.state.dijkstra.latencyMs]);
 
-  const lastTransitionKeyRef = useRef<string>(
-    getTransitionKey(simRef.current!.state, 0)
-  );
+  const lastTransitionKeyRef = useRef<string>(getTransitionKey(sim.state, 0));
   const [feedEntries, setFeedEntries] = useState<DecisionFeedEntry[]>(() => [
     {
       id: 1,
-      elapsedMs: simRef.current!.state.elapsedMs,
+      elapsedMs: sim.state.elapsedMs,
       tag: 'NOMINAL',
-      text: simRef.current!.state.explanation,
-      scenarioKey: getTransitionKey(simRef.current!.state, 0),
+      text: sim.state.explanation,
+      scenarioKey: getTransitionKey(sim.state, 0),
     },
   ]);
 
@@ -315,46 +363,43 @@ export function App() {
   };
 
   const applySnapshotRef = useRef(applySnapshot);
-  applySnapshotRef.current = applySnapshot;
+  useEffect(() => {
+    applySnapshotRef.current = applySnapshot;
+  });
 
   useEffect(() => {
     if (!isPlaying) return;
     const effectiveSpeed = styleConfig.calmMode ? Math.min(0.5, speed) : speed;
     const intervalMs = Math.round(TICK_MS / effectiveSpeed);
     const timer = window.setInterval(() => {
-      if (!simRef.current) return;
-      const next = stepSimulation(simRef.current);
+      const next = stepSimulation(sim);
       applySnapshotRef.current(next);
     }, intervalMs);
 
     return () => window.clearInterval(timer);
-  }, [isPlaying, speed, styleConfig.calmMode]);
+  }, [isPlaying, speed, styleConfig.calmMode, sim]);
 
   const handleStepTick = () => {
-    if (!simRef.current || isPlaying) return;
-    const next = stepSimulation(simRef.current);
+    if (isPlaying) return;
+    const next = stepSimulation(sim);
     applySnapshot(next, resetEpoch, true);
   };
 
   const handleToggleEdge = (edgeId: string) => {
-    if (!simRef.current) return;
-    applySnapshot(toggleLinkFailure(simRef.current, edgeId), resetEpoch, true);
+    applySnapshot(toggleLinkFailure(sim, edgeId), resetEpoch, true);
   };
 
   const handleToggleFlap = (edgeId: string) => {
-    if (!simRef.current) return;
-    applySnapshot(toggleFlapLink(simRef.current, edgeId), resetEpoch, true);
+    applySnapshot(toggleFlapLink(sim, edgeId), resetEpoch, true);
   };
 
   const handleSetCongestion = (multiplier: 1 | 3) => {
-    if (!simRef.current) return;
-    applySnapshot(setCongestionMultiplier(simRef.current, multiplier), resetEpoch, true);
+    applySnapshot(setCongestionMultiplier(sim, multiplier), resetEpoch, true);
   };
 
   const handleReset = () => {
-    if (!simRef.current) return;
     const nextEpoch = resetEpoch + 1;
-    const next = resetSimulation(simRef.current);
+    const next = resetSimulation(sim);
     flapFlipCountRef.current = 0;
     qRollingRef.current = [next.qAgent.latencyMs];
     dRollingRef.current = [next.dijkstra.latencyMs];
@@ -388,21 +433,94 @@ export function App() {
     );
   };
 
-  const handleRetrain = (weights: RewardWeights, episodes = 1500) => {
-    if (!simRef.current) return;
-    const res = retrainSimulationQTable(simRef.current, weights, episodes, 42);
-    setLastTrainResult({
-      episodes,
-      durationMs: res.durationMs,
-      qStates: res.qStates,
+  const handleRetrain = async (
+    weights: RewardWeights,
+    episodes = DEFAULT_HYPERPARAMS.episodes,
+    hyperparams?: AgentHyperparams,
+    ablations?: AgentAblations
+  ) => {
+    setIsTraining(true);
+    try {
+      const hp: AgentHyperparams = {
+        ...sim.qTable.hyperparams,
+        ...hyperparams,
+        episodes,
+      };
+      const ab: AgentAblations = {
+        ...DEFAULT_ABLATIONS,
+        ...sim.qTable.ablations,
+        ...ablations,
+      };
+      const res = await trainInWorker(weights, hp, ab);
+      const diff = swapTrainedTables(sim, res.qTable, res.sarsaTable, res.telemetry);
+      setPolicyDiff(diff);
+      setLastTrainResult({
+        episodes: hp.episodes,
+        durationMs: res.telemetry.durationMs,
+        qStates: res.telemetry.totalStates,
+        viaWorker: res.viaWorker,
+      });
+      const next = stepSimulation(sim);
+      applySnapshot(next, resetEpoch, true);
+    } finally {
+      setIsTraining(false);
+    }
+  };
+
+  const handleChangeSlots = (slotA: RoutingAlgorithmId, slotB: RoutingAlgorithmId) => {
+    applySnapshot(setAlgorithmSlots(sim, slotA, slotB), resetEpoch, true);
+  };
+
+  const handleUpdateTiming = (opts: { spfMs?: number; flapIntervalTicks?: number }) => {
+    applySnapshot(setTimingConfig(sim, opts), resetEpoch, true);
+  };
+
+  const handleSelectPreset = (presetId: Exclude<TopologyPresetId, 'custom'>) => {
+    applySnapshot(setTopologyPreset(sim, presetId), resetEpoch, true);
+  };
+
+  const handleApplyCustomTopology = (graph: TopologyGraph) => {
+    applySnapshot(setCustomTopology(sim, graph), resetEpoch, true);
+  };
+
+  const handleSetBrownoutLoss = (rate: number) => {
+    applySnapshot(setBrownoutLossRate(sim, rate), resetEpoch, true);
+  };
+
+  const handleImportDqnWeights = (weights: DqnWeights) => {
+    applySnapshot(setDqnWeights(sim, weights), resetEpoch, true);
+  };
+
+  const handleSharePermalink = async () => {
+    const hash = encodeScenarioHash({
+      slotA: snapshot.slotAId,
+      slotB: snapshot.slotBId,
+      failedLinks: snapshot.failedLinks,
+      congestionMultiplier: snapshot.congestionMultiplier === 3 ? 3 : 1,
+      weights: snapshot.rewardWeights,
+      hyperparams: snapshot.hyperparams,
+      ablations: snapshot.ablations,
+      spfMs: snapshot.spfMs,
+      flapIntervalTicks: snapshot.flapIntervalTicks,
     });
-    const next = stepSimulation(simRef.current);
-    applySnapshot(next, resetEpoch, true);
+    const url = `${window.location.origin}${window.location.pathname}${hash}`;
+    window.history.replaceState(null, '', hash);
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      // Clipboard API may be unavailable in non-secure contexts
+    }
+    setShareCopied(true);
+    window.setTimeout(() => setShareCopied(false), 1600);
   };
 
   const handleExportCsv = () => {
-    if (!simRef.current) return;
-    downloadBenchmarkCsv(simRef.current.historyRows);
+    downloadBenchmarkCsv(sim.historyRows, {
+      seed: sim.qTable.seed,
+      episodes: sim.qTable.episodes,
+      weights: sim.qTable.weights,
+      truncated: sim.historyTruncated,
+    });
   };
 
   const stepFontScale = (dir: -1 | 0 | 1) => {
@@ -515,6 +633,24 @@ export function App() {
                 </button>
               </InfoTooltip>
 
+              <InfoTooltip text="Toggle 15% probabilistic brownout packet loss across both isolated networks.">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleSetBrownoutLoss(snapshot.brownoutLossRate > 0 ? 0 : 0.15)
+                  }
+                  className={`specular-surface border active:scale-[0.97] text-[0.75rem] px-[10px] py-[6px] rounded-[6px] transition-all [transition-duration:80ms] cursor-pointer whitespace-nowrap ${
+                    snapshot.brownoutLossRate > 0
+                      ? 'bg-[#F59E0B]/15 border-[#F59E0B]/60 text-[#F59E0B] font-medium'
+                      : 'bg-transparent hover:bg-[#2A2A28] border-[#3C3C39] text-[#B4B4AF]'
+                  }`}
+                >
+                  {snapshot.brownoutLossRate > 0
+                    ? `Loss ${Math.round(snapshot.brownoutLossRate * 100)}%`
+                    : 'Loss 0%'}
+                </button>
+              </InfoTooltip>
+
               <InfoTooltip text="Toggle 1.5s up/down oscillation on link D–T to stress Dijkstra's 4.0s SPF timer.">
                 <button
                   type="button"
@@ -536,6 +672,16 @@ export function App() {
                   className="specular-surface bg-transparent hover:bg-[#2A2A28] active:scale-[0.97] border border-[#3C3C39] text-[#B4B4AF] text-[0.75rem] px-[10px] py-[6px] rounded-[6px] transition-all [transition-duration:80ms] cursor-pointer whitespace-nowrap"
                 >
                   ? Model
+                </button>
+              </InfoTooltip>
+
+              <InfoTooltip text="Copy a shareable URL encoding active algorithms, failures, reward weights, hyperparams, and ablations.">
+                <button
+                  type="button"
+                  onClick={handleSharePermalink}
+                  className="specular-surface bg-transparent hover:bg-[#2A2A28] active:scale-[0.97] border border-[#3C3C39] text-[#B4B4AF] text-[0.75rem] px-[10px] py-[6px] rounded-[6px] transition-all [transition-duration:80ms] cursor-pointer whitespace-nowrap"
+                >
+                  {shareCopied ? 'Copied!' : 'Share'}
                 </button>
               </InfoTooltip>
 
@@ -611,6 +757,7 @@ export function App() {
           {/* Primary Split Row */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 lg:gap-3 lg:flex-1 lg:min-h-0">
             <TopologyCard
+              topology={snapshot.topology}
               qPath={snapshot.qAgent.route}
               dijkstraPath={snapshot.dijkstra.route}
               failedLinks={snapshot.failedLinks}
@@ -618,7 +765,8 @@ export function App() {
               reachable={snapshot.reachable}
               dijkstraRecomputing={snapshot.dijkstra.spfState === 'reconverging'}
               dijkstraDrops={snapshot.dijkstra.dropsTotal}
-              nodes={snapshot.nodes}
+              nodes={snapshot.qNodes}
+              dijkstraNodes={snapshot.dijkstraNodes}
               tick={snapshot.tick}
               isPlaying={isPlaying}
               speed={speed}
@@ -653,13 +801,18 @@ export function App() {
             spfState={snapshot.dijkstra.spfState}
             qHistory={qHistory}
             dHistory={dHistory}
+            slotAId={snapshot.slotAId}
+            slotBId={snapshot.slotBId}
+            oracleLatencyMs={snapshot.oracleLatencyMs}
+            onChangeSlots={handleChangeSlots}
           />
 
           {/* Bottom Metrics Row */}
           <div className="shrink-0 grid grid-cols-1 md:grid-cols-2 gap-2.5 lg:gap-3">
             <MetricCard
-              title="q-learning agent"
+              title={ALGORITHM_META[snapshot.slotAId].label.toLowerCase()}
               roleVariant="q"
+              badgeLabel={ALGORITHM_META[snapshot.slotAId].badge}
               secondaryLabel={qRouteLabel}
               latencyMs={smoothedMetrics.qLatencyMs}
               latencyStdMs={smoothedMetrics.qStdMs}
@@ -668,8 +821,9 @@ export function App() {
               accentColor="#4A9EFF"
             />
             <MetricCard
-              title="dijkstra baseline"
+              title={ALGORITHM_META[snapshot.slotBId].label.toLowerCase()}
               roleVariant="dijkstra"
+              badgeLabel={ALGORITHM_META[snapshot.slotBId].badge}
               secondaryLabel={dijkstraSecondaryLabel}
               latencyMs={smoothedMetrics.dLatencyMs}
               latencyStdMs={smoothedMetrics.dStdMs}
@@ -687,7 +841,14 @@ export function App() {
           snapshot={snapshot}
           onClose={() => setDrawerOpen(false)}
           lastTrainResult={lastTrainResult}
+          policyDiff={policyDiff}
+          isTraining={isTraining}
           onRetrain={handleRetrain}
+          onUpdateTiming={handleUpdateTiming}
+          onSelectPreset={handleSelectPreset}
+          onApplyCustomTopology={handleApplyCustomTopology}
+          onSetBrownoutLoss={handleSetBrownoutLoss}
+          onImportDqnWeights={handleImportDqnWeights}
         />
       </main>
     </HoverGuidesProvider>
