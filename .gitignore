@@ -3,4 +3,7 @@ dist/
 .vercel/
 tsconfig.tsbuildinfo
 *.local
+coverage/
+playwright-report/
+test-results/
 .vercel
