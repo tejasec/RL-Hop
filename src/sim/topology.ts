@@ -3,6 +3,16 @@ export type QueueBucket = 'empty' | 'low' | 'med' | 'high';
 export type SpfState = 'converged' | 'reconverging';
 
 export const QUEUE_CAPACITY = 12;
+export const QUEUE_DELAY_PER_PKT_MS = 4;
+export const LINK_CAPACITY_PKTS_PER_TICK = 2;
+
+export function queueDelayMs(queueLen: number): number {
+  return Math.max(0, queueLen) * QUEUE_DELAY_PER_PKT_MS;
+}
+
+export function effectiveLinkDelayMs(baseDelayMs: number, queueLen: number): number {
+  return baseDelayMs + queueDelayMs(queueLen);
+}
 
 export interface RouterNode {
   id: NodeId;
